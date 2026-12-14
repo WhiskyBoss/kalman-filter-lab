@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>卡爾曼濾波追蹤 Kalman Filter Lab — EKF / UKF 非線性目標追蹤</title>
+<style>
+:root{--bg:#0b1220;--panel:#121c30;--panel2:#0f1830;--ink:#e8eefc;--mut:#93a4c7;--acc:#22d3ee;--acc2:#fbbf24;--acc3:#f472b6;--ok:#34d399;--line:#22335a;--rad:14px}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC","PingFang TC",sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#164e63 0,transparent 60%),var(--bg);color:var(--ink);line-height:1.55}
+header{padding:22px 16px 8px;max-width:1180px;margin:0 auto}
+h1{margin:0;font-size:clamp(1.35rem,4.5vw,2.1rem);letter-spacing:.02em}
+h1 .en{color:var(--acc);font-size:.62em;display:block;letter-spacing:.14em;text-transform:uppercase}
+.sub{color:var(--mut);max-width:760px;margin:.5em 0 0}
+main{max-width:1180px;margin:0 auto;padding:12px 16px 28px;display:grid;gap:14px}
+.grid{display:grid;gap:14px;grid-template-columns:1fr}
+@media(min-width:900px){.grid{grid-template-columns:300px 1fr}}
+.card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:var(--rad);padding:14px}
+.card h2{margin:0 0 10px;font-size:1rem;color:var(--acc)}
+label{display:block;font-size:.85rem;color:var(--mut);margin:10px 0 3px}
+label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+select,input[type=range]{width:100%}
+select{background:#0b1428;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+input[type=range]{accent-color:var(--acc)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+button{background:#0e2a3d;color:var(--ink);border:1px solid #155e75;border-radius:9px;padding:8px 14px;cursor:pointer;font-size:.9rem}
+button:hover{background:#164e63}
+button.primary{background:#0e7490;border-color:#22d3ee;font-weight:700}
+.check{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:.88rem;margin-top:9px}
+.check input{accent-color:var(--acc);width:17px;height:17px}
+canvas{width:100%;height:auto;display:block;background:#08101f;border:1px solid var(--line);border-radius:10px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.82rem;color:var(--mut);margin-top:8px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px}
+.stat{background:#0b1428;border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+.stat .k{font-size:.74rem;color:var(--mut)}
+.stat .v{font-size:1.12rem;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .v small{font-size:.72rem;color:var(--mut);font-weight:400}
+.cols{display:grid;gap:14px;grid-template-columns:1fr}
+@media(min-width:820px){.cols{grid-template-columns:repeat(3,1fr)}}
+.cols p,.note{color:var(--mut);font-size:.9rem;margin:.3em 0}
+code{background:#0b1428;border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:.86em;color:#a5f3fc}
+.tag{display:inline-block;font-size:.72rem;border:1px solid #155e75;color:#67e8f9;border-radius:99px;padding:1px 8px;margin-left:6px;vertical-align:2px}
+footer{max-width:1180px;margin:0 auto;padding:0 16px 30px;color:var(--mut);font-size:.82rem}
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="en">Kalman Filter Lab</span>卡爾曼濾波追蹤實驗室</h1>
+  <p class="sub">感測器在原點，只能量到<strong>距離與方位角</strong>（非線性量測），目標還會轉彎機動。用 EKF（線性化）或 UKF（sigma point 無跡變換）即時追蹤，觀察共變異橢圓如何隨量測收縮、隨機動膨脹。<span class="tag">教學模型</span></p>
+</header>
+<main>
+  <div class="grid">
+    <section class="card" aria-label="控制面板">
+      <h2>⚙️ 濾波器設定</h2>
+      <label for="filterSel">濾波器</label>
+      <select id="filterSel">
+        <option value="ukf" selected>UKF 無跡卡爾曼（sigma points）</option>
+        <option value="ekf">EKF 擴展卡爾曼（Jacobian 線性化）</option>
+      </select>
+      <label for="trajSel">目標軌跡（真值）</label>
+      <select id="trajSel">
+        <option value="circle">等速圓周轉彎</option>
+        <option value="eight" selected>8 字形機動（轉彎率正弦變化）</option>
+        <option value="maneuver">突發機動（轉彎率階梯跳變）</option>
+        <option value="gentle">近直線緩彎</option>
+      </select>
+      <label for="measSel">量測型式</label>
+      <select id="measSel">
+        <option value="rb" selected>距離＋方位角（非線性）</option>
+        <option value="pos">位置 x,y（線性，對照組）</option>
+      </select>
+      <label for="qRange">過程雜訊 q（機動不確定性）<b id="qVal"></b></label>
+      <input type="range" id="qRange" min="-2" max="1.3" step="0.05" value="0.7">
+      <label for="rRange">量測雜訊倍率<b id="rVal"></b></label>
+      <input type="range" id="rRange" min="0.2" max="4" step="0.1" value="1">
+      <label for="alphaRange">UKF α（sigma point 散布）<b id="alphaVal"></b></label>
+      <input type="range" id="alphaRange" min="0.05" max="1" step="0.05" value="0.5">
+      <label for="speedRange">播放速度<b id="speedVal"></b></label>
+      <input type="range" id="speedRange" min="1" max="12" step="1" value="4">
+      <label class="check"><input type="checkbox" id="knownOmega"> 濾波器已知真實轉彎率 ω（關閉＝模型失配）</label>
+      <label class="check"><input type="checkbox" id="showEllipse" checked> 顯示 2σ 共變異橢圓</label>
+      <label class="check"><input type="checkbox" id="showSigma" checked> 顯示 UKF sigma points</label>
+      <label class="check"><input type="checkbox" id="showMeas" checked> 顯示原始量測點</label>
+      <div class="row">
+        <button id="pauseBtn" class="primary">⏸ 暫停</button>
+        <button id="stepBtn">單步 ▸</button>
+        <button id="resetBtn">↺ 重置</button>
+      </div>
+      <p class="note">試試：把 q 調到極小再選「突發機動」——濾波器會過度自信、橢圓縮太小而跟丟；把量測雜訊拉大，比較 EKF 與 UKF 誰的 RMSE 較低。</p>
+    </section>
+    <section class="card" aria-label="追蹤畫面">
+      <h2>🎯 即時追蹤 <span class="tag">示意場景 · 單位：公尺</span></h2>
+      <canvas id="view" width="760" height="560"></canvas>
+      <div class="legend">
+        <span><span class="dot" style="background:#34d399"></span>真值軌跡</span>
+        <span><span class="dot" style="background:#22d3ee"></span>濾波估計</span>
+        <span><span class="dot" style="background:#f472b6"></span>原始量測</span>
+        <span><span class="dot" style="background:#fbbf24"></span>感測器（原點）</span>
+        <span>橢圓＝位置共變異 2σ</span>
+      </div>
+    </section>
+  </div>
+  <section class="stats" aria-label="統計">
+    <div class="stat"><div class="k">時間 t</div><div class="v" id="stT">0.0 <small>s</small></div></div>
+    <div class="stat"><div class="k">位置誤差 |真值−估計|</div><div class="v" id="stErr">—</div></div>
+    <div class="stat"><div class="k">估計 RMSE（累計）</div><div class="v" id="stRmse">—</div></div>
+    <div class="stat"><div class="k">原始量測 RMSE</div><div class="v" id="stMeasRmse">—</div></div>
+    <div class="stat"><div class="k">tr(P) 共變異總量</div><div class="v" id="stTrace">—</div></div>
+    <div class="stat"><div class="k">NIS 新息一致性（期望≈2）</div><div class="v" id="stNis">—</div></div>
+    <div class="stat"><div class="k">估計速度</div><div class="v" id="stVel">—</div></div>
+  </section>
+  <div class="cols">
+    <section class="card"><h2>EKF：先線性化再套公式</h2>
+      <p>狀態 <code>[x, y, vx, vy]</code>，運動採協調轉彎（CT）模型；量測 <code>h = [√(x²+y²), atan2(y,x)]</code>。EKF 在目前估計點取 Jacobian <code>H</code> 近似非線性，距離越遠、方位雜訊越大，線性化誤差越明顯。</p></section>
+    <section class="card"><h2>UKF：讓 sigma points 自己跑</h2>
+      <p>由 <code>(n+λ)P</code> 的 Cholesky 分解產生 2n+1 個 sigma points，逐一通過真正的非線性函數，再以權重重建平均與共變異（方位角用圓平均避免 ±π 跳變）。不需 Jacobian，通常更準。</p></section>
+    <section class="card"><h2>數值穩定：Joseph form</h2>
+      <p>共變異更新採 <code>P = (I−KH)P(I−KH)ᵀ + KRKᵀ</code> 並強制對稱化，避免長時間迭代後 P 失去正定性；Cholesky 失敗時自動加微小 jitter 重試。NIS 遠大於 2 代表模型失配或 q 太小。</p></section>
+  </div>
+</main>
+<footer>
+  <p>免責聲明：本站為非營利教育用途之教學模型與示意模擬，軌跡、雜訊與參數皆為範例設定，不代表任何真實追蹤系統之性能，亦不構成工程、導航或安全相關建議。所有計算皆在本機瀏覽器完成，不蒐集任何資料。</p>
+</footer>
+<script>
+"use strict";
+/* ---------- deterministic RNG ---------- */
+function mulberry32(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function makeGauss(rng){let spare=null;return function(){if(spare!==null){const v=spare;spare=null;return v;}let u=0,v=0,s=0;do{u=rng()*2-1;v=rng()*2-1;s=u*u+v*v;}while(s>=1||s===0);const m=Math.sqrt(-2*Math.log(s)/s);spare=v*m;return u*m;};}
+/* ---------- small matrix helpers (arrays of arrays) ---------- */
+function eye(n){const A=[];for(let i=0;i<n;i++){A.push(new Array(n).fill(0));A[i][i]=1;}return A;}
+function zeros(n,m){const A=[];for(let i=0;i<n;i++)A.push(new Array(m).fill(0));return A;}
+function transpose(A){return A[0].map((_,j)=>A.map(r=>r[j]));}
+function matMul(A,B){const n=A.length,m=B[0].length,k=B.length,C=zeros(n,m);for(let i=0;i<n;i++)for(let p=0;p<k;p++){const a=A[i][p];if(a===0)continue;for(let j=0;j<m;j++)C[i][j]+=a*B[p][j];}return C;}
+function matVec(A,v){return A.map(r=>r.reduce((s,a,j)=>s+a*v[j],0));}
+function matAdd(A,B){return A.map((r,i)=>r.map((a,j)=>a+B[i][j]));}
+function matSub(A,B){return A.map((r,i)=>r.map((a,j)=>a-B[i][j]));}
+function symmetrize(A){const n=A.length,C=zeros(n,n);for(let i=0;i<n;i++)for(let j=0;j<n;j++)C[i][j]=0.5*(A[i][j]+A[j][i]);return C;}
+function inv2(A){const d=A[0][0]*A[1][1]-A[0][1]*A[1][0];if(Math.abs(d)<1e-300)throw new Error("singular 2x2");return [[A[1][1]/d,-A[0][1]/d],[-A[1][0]/d,A[0][0]/d]];}
+function cholesky(A){
+  const n=A.length,L=zeros(n,n);
+  for(let i=0;i<n;i++)for(let j=0;j<=i;j++){
+    let s=A[i][j];for(let k=0;k<j;k++)s-=L[i][k]*L[j][k];
+    if(i===j){if(s<=0)throw new Error("not positive definite");L[i][j]=Math.sqrt(s);}
+    else L[i][j]=s/L[j][j];
+  }
+  return L;
+}
+function choleskyJitter(A){
+  let jitter=0;const n=A.length;
+  for(let attempt=0;attempt<8;attempt++){
+    try{const B=A.map((r,i)=>r.map((a,j)=>a+(i===j?jitter:0)));return cholesky(symmetrize(B));}
+    catch(e){jitter=jitter===0?1e-9:jitter*10;}
+  }
+  return eye(n).map(r=>r.map(a=>a*1e-6));
+}
+function wrapAngle(a){while(a>Math.PI)a-=2*Math.PI;while(a<=-Math.PI)a+=2*Math.PI;return a;}
+/* ---------- motion / measurement models ---------- */
+function motionF(x,dt,omega){
+  const px=x[0],py=x[1],vx=x[2],vy=x[3];
+  if(Math.abs(omega)<1e-6)return [px+vx*dt,py+vy*dt,vx,vy];
+  const s=Math.sin(omega*dt),c=Math.cos(omega*dt),w=omega;
+  return [px+(s/w)*vx-((1-c)/w)*vy,
+          py+((1-c)/w)*vx+(s/w)*vy,
+          c*vx-s*vy, s*vx+c*vy];
+}
+function motionJacobian(dt,omega){
+  const F=eye(4);
+  if(Math.abs(omega)<1e-6){F[0][2]=dt;F[1][3]=dt;return F;}
+  const s=Math.sin(omega*dt),c=Math.cos(omega*dt),w=omega;
+  F[0][2]=s/w;F[0][3]=-(1-c)/w;F[1][2]=(1-c)/w;F[1][3]=s/w;
+  F[2][2]=c;F[2][3]=-s;F[3][2]=s;F[3][3]=c;
+  return F;
+}
+function processNoiseQ(dt,q){
+  const Q=zeros(4,4),a=q*Math.pow(dt,4)/4,b=q*Math.pow(dt,3)/2,c=q*dt*dt;
+  Q[0][0]=a;Q[0][2]=b;Q[2][0]=b;Q[2][2]=c;
+  Q[1][1]=a;Q[1][3]=b;Q[3][1]=b;Q[3][3]=c;
+  return Q;
+}
+function measureH(x,measType){
+  if(measType==="pos")return [x[0],x[1]];
+  return [Math.hypot(x[0],x[1]),Math.atan2(x[1],x[0])];
+}
+function measureJacobian(x,measType){
+  if(measType==="pos")return [[1,0,0,0],[0,1,0,0]];
+  const r2=x[0]*x[0]+x[1]*x[1],r=Math.sqrt(Math.max(r2,1e-12));
+  return [[x[0]/r,x[1]/r,0,0],[-x[1]/r2,x[0]/r2,0,0]];
+}
+function measNoiseR(opts){
+  const m=opts.rScale||1;
+  if(opts.measType==="pos"){const s=1.4*m;return [[s*s,0],[0,s*s]];}
+  const sr=1.2*m,sb=0.02*m;return [[sr*sr,0],[0,sb*sb]];
+}
+function innovationOf(z,zPred,measType){
+  const y=[z[0]-zPred[0],z[1]-zPred[1]];
+  if(measType!=="pos")y[1]=wrapAngle(y[1]);
+  return y;
+}
+/* ---------- EKF ---------- */
+function ekfPredict(x,P,opts){
+  const F=motionJacobian(opts.dt,opts.omega||0);
+  const xp=motionF(x,opts.dt,opts.omega||0);
+  const Pp=symmetrize(matAdd(matMul(matMul(F,P),transpose(F)),processNoiseQ(opts.dt,opts.q)));
+  return {x:xp,P:Pp};
+}
+function ekfUpdate(x,P,z,opts){
+  const H=measureJacobian(x,opts.measType),R=measNoiseR(opts);
+  const y=innovationOf(z,measureH(x,opts.measType),opts.measType);
+  const S=matAdd(matMul(matMul(H,P),transpose(H)),R),Sinv=inv2(S);
+  const K=matMul(matMul(P,transpose(H)),Sinv);
+  const dx=matVec(K,y),xn=x.map((v,i)=>v+dx[i]);
+  const IKH=matSub(eye(4),matMul(K,H));
+  const Pn=symmetrize(matAdd(matMul(matMul(IKH,P),transpose(IKH)),matMul(matMul(K,R),transpose(K))));
+  const nis=y[0]*(Sinv[0][0]*y[0]+Sinv[0][1]*y[1])+y[1]*(Sinv[1][0]*y[0]+Sinv[1][1]*y[1]);
+  return {x:xn,P:Pn,innovation:y,nis:nis,K:K,S:S};
+}
+function ekfStep(x,P,z,opts){const pr=ekfPredict(x,P,opts);const up=ekfUpdate(pr.x,pr.P,z,opts);up.xPred=pr.x;up.PPred=pr.P;return up;}
+/* ---------- UKF ---------- */
+function sigmaPoints(x,P,alpha,beta,kappa){
+  const n=x.length,a=(alpha===undefined?0.5:alpha),b=(beta===undefined?2:beta),k=(kappa===undefined?0:kappa);
+  const lambda=a*a*(n+k)-n,scale=n+lambda;
+  const L=choleskyJitter(symmetrize(P).map(r=>r.map(v=>v*scale)));
+  const points=[x.slice()],Wm=[lambda/scale],Wc=[lambda/scale+(1-a*a+b)];
+  for(let i=0;i<n;i++){
+    const col=L.map(r=>r[i]);
+    points.push(x.map((v,j)=>v+col[j]));
+    points.push(x.map((v,j)=>v-col[j]));
+    Wm.push(1/(2*scale));Wc.push(1/(2*scale));
+    Wm.push(1/(2*scale));Wc.push(1/(2*scale));
+  }
+  return {points:points,Wm:Wm,Wc:Wc,lambda:lambda};
+}
+function weightedMean(points,Wm,angleIndex){
+  const m=points[0].length,mean=new Array(m).fill(0);
+  for(let j=0;j<m;j++){
+    if(j===angleIndex){
+      let s=0,c=0;points.forEach((p,i)=>{s+=Wm[i]*Math.sin(p[j]);c+=Wm[i]*Math.cos(p[j]);});
+      mean[j]=Math.atan2(s,c);
+    }else points.forEach((p,i)=>{mean[j]+=Wm[i]*p[j];});
+  }
+  return mean;
+}
+function weightedCov(points,Wc,mean,angleIndex,extra){
+  const m=mean.length,C=extra?extra.map(r=>r.slice()):zeros(m,m);
+  points.forEach((p,i)=>{
+    const d=p.map((v,j)=>j===angleIndex?wrapAngle(v-mean[j]):v-mean[j]);
+    for(let a=0;a<m;a++)for(let b=0;b<m;b++)C[a][b]+=Wc[i]*d[a]*d[b];
+  });
+  return symmetrize(C);
+}
+function ukfPredict(x,P,opts){
+  const sp=sigmaPoints(x,P,opts.alpha,opts.beta,opts.kappa);
+  const prop=sp.points.map(p=>motionF(p,opts.dt,opts.omega||0));
+  const mean=weightedMean(prop,sp.Wm,-1);
+  const cov=weightedCov(prop,sp.Wc,mean,-1,processNoiseQ(opts.dt,opts.q));
+  return {x:mean,P:cov,sigma:prop};
+}
+function ukfUpdate(x,P,z,opts){
+  const sp=sigmaPoints(x,P,opts.alpha,opts.beta,opts.kappa);
+  const angleIndex=opts.measType==="pos"?-1:1;
+  const zp=sp.points.map(p=>measureH(p,opts.measType));
+  const zMean=weightedMean(zp,sp.Wm,angleIndex);
+  const S=weightedCov(zp,sp.Wc,zMean,angleIndex,measNoiseR(opts));
+  const Pxz=zeros(4,2);
+  sp.points.forEach((p,i)=>{
+    const dx=p.map((v,j)=>v-x[j]);
+    const dz=zp[i].map((v,j)=>j===angleIndex?wrapAngle(v-zMean[j]):v-zMean[j]);
+    for(let a=0;a<4;a++)for(let b=0;b<2;b++)Pxz[a][b]+=sp.Wc[i]*dx[a]*dz[b];
+  });
+  const Sinv=inv2(S),K=matMul(Pxz,Sinv);
+  const y=innovationOf(z,zMean,opts.measType);
+  const dx=matVec(K,y),xn=x.map((v,i)=>v+dx[i]);
+  const Pn=symmetrize(matSub(P,matMul(matMul(K,S),transpose(K))));
+  const nis=y[0]*(Sinv[0][0]*y[0]+Sinv[0][1]*y[1])+y[1]*(Sinv[1][0]*y[0]+Sinv[1][1]*y[1]);
+  return {x:xn,P:Pn,innovation:y,nis:nis,K:K,S:S,sigma:sp.points};
+}
+function ukfStep(x,P,z,opts){const pr=ukfPredict(x,P,opts);const up=ukfUpdate(pr.x,pr.P,z,opts);up.xPred=pr.x;up.PPred=pr.P;return up;}
+/* ---------- covariance ellipse ---------- */
+function covarianceEllipse(P,nsigma){
+  const a=P[0][0],b=P[0][1],c=P[1][1],tr=a+c,disc=Math.sqrt(Math.max(0,(a-c)*(a-c)/4+b*b));
+  const l1=tr/2+disc,l2=Math.max(tr/2-disc,0);
+  const angle=0.5*Math.atan2(2*b,a-c);
+  const k=nsigma||2;
+  return {axisMajor:k*Math.sqrt(Math.max(l1,0)),axisMinor:k*Math.sqrt(l2),angle:angle,lambdaMajor:l1,lambdaMinor:l2};
+}
+/* ---------- simulation ---------- */
+const TRAJ={
+  circle:{x0:[-38,0,0,7.5],omega:function(){return 0.197;}},
+  eight:{x0:[-34,-14,6.5,2.5],omega:function(t){return 0.34*Math.sin(0.16*t);}},
+  maneuver:{x0:[-40,-18,6,1.5],omega:function(t){const ph=Math.floor(t/7)%4;return [0,0.32,0,-0.32][ph];}},
+  gentle:{x0:[-42,-6,6.2,0.8],omega:function(t){return 0.07*Math.sin(0.09*t);}}
+};
+const sim={t:0,truth:null,est:null,P:null,trailT:[],trailE:[],measPts:[],sigma:[],
+  errSq:0,measErrSq:0,nisSum:0,count:0,lastErr:0,lastNis:0,running:true,seed:20261214,
+  params:{filter:"ukf",traj:"eight",measType:"rb",q:5,rScale:1,alpha:0.5,knownOmega:false,dt:0.1}};
+let rng=mulberry32(sim.seed),gauss=makeGauss(rng);
+function resetSim(seed){
+  if(seed!==undefined)sim.seed=seed;
+  rng=mulberry32(sim.seed);gauss=makeGauss(rng);
+  const tr=TRAJ[sim.params.traj];
+  sim.t=0;sim.truth=tr.x0.slice();
+  sim.est=[tr.x0[0]+3,tr.x0[1]-2.5,tr.x0[2]-1,tr.x0[3]+1];
+  sim.P=[[16,0,0,0],[0,16,0,0],[0,0,4,0],[0,0,0,4]];
+  sim.trailT=[sim.truth.slice()];sim.trailE=[sim.est.slice()];sim.measPts=[];sim.sigma=[];
+  sim.errSq=0;sim.measErrSq=0;sim.nisSum=0;sim.count=0;sim.lastErr=0;sim.lastNis=0;
+  return sim;
+}
+function stepSim(){
+  const p=sim.params,dt=p.dt;
+  const omegaTrue=TRAJ[p.traj].omega(sim.t);
+  sim.truth=motionF(sim.truth,dt,omegaTrue);
+  sim.t+=dt;
+  const zTrue=measureH(sim.truth,p.measType);
+  const R=measNoiseR(p);
+  const z=[zTrue[0]+gauss()*Math.sqrt(R[0][0]),zTrue[1]+gauss()*Math.sqrt(R[1][1])];
+  if(p.measType!=="pos")z[1]=wrapAngle(z[1]);
+  const opts={dt:dt,omega:p.knownOmega?omegaTrue:0,q:p.q,rScale:p.rScale,measType:p.measType,alpha:p.alpha,beta:2,kappa:0};
+  const res=p.filter==="ekf"?ekfStep(sim.est,sim.P,z,opts):ukfStep(sim.est,sim.P,z,opts);
+  sim.est=res.x;sim.P=res.P;sim.sigma=res.sigma||[];
+  const measXY=p.measType==="pos"?z:[z[0]*Math.cos(z[1]),z[0]*Math.sin(z[1])];
+  sim.measPts.push(measXY);if(sim.measPts.length>240)sim.measPts.shift();
+  sim.trailT.push(sim.truth.slice());sim.trailE.push(sim.est.slice());
+  if(sim.trailT.length>600){sim.trailT.shift();sim.trailE.shift();}
+  const err=Math.hypot(sim.truth[0]-sim.est[0],sim.truth[1]-sim.est[1]);
+  const merr=Math.hypot(sim.truth[0]-measXY[0],sim.truth[1]-measXY[1]);
+  sim.lastErr=err;sim.lastNis=res.nis;sim.errSq+=err*err;sim.measErrSq+=merr*merr;sim.nisSum+=res.nis;sim.count++;
+  return {err:err,nis:res.nis,z:z};
+}
+function rmse(){return sim.count?Math.sqrt(sim.errSq/sim.count):0;}
+function measRmse(){return sim.count?Math.sqrt(sim.measErrSq/sim.count):0;}
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const canvas=$("view"),ctx=(canvas&&typeof CanvasRenderingContext2D!=="undefined")?canvas.getContext("2d"):null;
+function fmt(v,d){return (v===null||v===undefined||!isFinite(v))?"—":v.toFixed(d===undefined?2:d);}
+function syncLabels(){
+  $("qVal").textContent=fmt(sim.params.q,3);
+  $("rVal").textContent="×"+fmt(sim.params.rScale,1);
+  $("alphaVal").textContent=fmt(sim.params.alpha,2);
+  $("speedVal").textContent=$("speedRange").value+" 步/幀";
+}
+function draw(){
+  if(!ctx)return;
+  const W=canvas.width,H=canvas.height,scale=Math.min(W,H)/125,cx=W/2,cy=H/2;
+  const X=v=>cx+v*scale,Y=v=>cy-v*scale;
+  ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle="#16263f";ctx.lineWidth=1;
+  for(let g=-60;g<=60;g+=10){ctx.beginPath();ctx.moveTo(X(g),0);ctx.lineTo(X(g),H);ctx.stroke();ctx.beginPath();ctx.moveTo(0,Y(g));ctx.lineTo(W,Y(g));ctx.stroke();}
+  ctx.strokeStyle="#2b4470";ctx.beginPath();ctx.moveTo(X(-60),Y(0));ctx.lineTo(X(60),Y(0));ctx.moveTo(X(0),Y(-60));ctx.lineTo(X(0),Y(60));ctx.stroke();
+  /* sensor range rings */
+  ctx.strokeStyle="#1d3a52";
+  [20,40,60].forEach(r=>{ctx.beginPath();ctx.arc(X(0),Y(0),r*scale,0,2*Math.PI);ctx.stroke();});
+  function trail(tr,color,width){
+    if(tr.length<2)return;ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();
+    tr.forEach((p,i)=>{if(i===0)ctx.moveTo(X(p[0]),Y(p[1]));else ctx.lineTo(X(p[0]),Y(p[1]));});ctx.stroke();
+  }
+  if($("showMeas").checked){ctx.fillStyle="rgba(244,114,182,.55)";sim.measPts.forEach(p=>{ctx.beginPath();ctx.arc(X(p[0]),Y(p[1]),2.2,0,2*Math.PI);ctx.fill();});}
+  trail(sim.trailT,"#34d399",2.4);
+  trail(sim.trailE,"#22d3ee",2.4);
+  if($("showEllipse").checked&&sim.P){
+    const el=covarianceEllipse(sim.P,2);
+    ctx.save();ctx.translate(X(sim.est[0]),Y(sim.est[1]));ctx.rotate(-el.angle);
+    ctx.strokeStyle="#fbbf24";ctx.lineWidth=1.8;ctx.setLineDash([5,4]);
+    ctx.beginPath();ctx.ellipse(0,0,Math.max(el.axisMajor*scale,1),Math.max(el.axisMinor*scale,1),0,0,2*Math.PI);ctx.stroke();
+    ctx.restore();ctx.setLineDash([]);
+  }
+  if($("showSigma").checked&&sim.sigma.length){
+    ctx.fillStyle="#a5f3fc";
+    sim.sigma.forEach(p=>{ctx.beginPath();ctx.arc(X(p[0]),Y(p[1]),2.6,0,2*Math.PI);ctx.fill();});
+  }
+  /* velocity arrow */
+  ctx.strokeStyle="#22d3ee";ctx.lineWidth=2;ctx.beginPath();
+  ctx.moveTo(X(sim.est[0]),Y(sim.est[1]));ctx.lineTo(X(sim.est[0]+sim.est[2]*2.2),Y(sim.est[1]+sim.est[3]*2.2));ctx.stroke();
+  function dot(p,color,r){ctx.fillStyle=color;ctx.beginPath();ctx.arc(X(p[0]),Y(p[1]),r,0,2*Math.PI);ctx.fill();}
+  dot([0,0],"#fbbf24",5);dot(sim.truth,"#34d399",5.5);dot(sim.est,"#22d3ee",5.5);
+  ctx.fillStyle="#93a4c7";ctx.font="12px system-ui";
+  ctx.fillText("感測器",X(0)+8,Y(0)-8);ctx.fillText("真值",X(sim.truth[0])+8,Y(sim.truth[1])-8);ctx.fillText("估計",X(sim.est[0])+8,Y(sim.est[1])+16);
+}
+function updateStats(){
+  $("stT").innerHTML=fmt(sim.t,1)+" <small>s</small>";
+  $("stErr").innerHTML=fmt(sim.lastErr)+" <small>m</small>";
+  $("stRmse").innerHTML=fmt(rmse())+" <small>m</small>";
+  $("stMeasRmse").innerHTML=fmt(measRmse())+" <small>m</small>";
+  const tr=sim.P?sim.P[0][0]+sim.P[1][1]+sim.P[2][2]+sim.P[3][3]:0;
+  $("stTrace").textContent=fmt(tr,3);
+  $("stNis").textContent=sim.count?fmt(sim.nisSum/sim.count)+"（最近 "+fmt(sim.lastNis,1)+"）":"—";
+  $("stVel").innerHTML=fmt(Math.hypot(sim.est[2],sim.est[3]),1)+" <small>m/s</small>";
+}
+function refresh(){draw();updateStats();}
+function bindUI(){
+  $("filterSel").addEventListener("change",e=>{sim.params.filter=e.target.value;});
+  $("trajSel").addEventListener("change",e=>{sim.params.traj=e.target.value;resetSim();refresh();});
+  $("measSel").addEventListener("change",e=>{sim.params.measType=e.target.value;});
+  $("qRange").addEventListener("input",e=>{sim.params.q=Math.pow(10,parseFloat(e.target.value));syncLabels();});
+  $("rRange").addEventListener("input",e=>{sim.params.rScale=parseFloat(e.target.value);syncLabels();});
+  $("alphaRange").addEventListener("input",e=>{sim.params.alpha=parseFloat(e.target.value);syncLabels();});
+  $("speedRange").addEventListener("input",syncLabels);
+  $("knownOmega").addEventListener("change",e=>{sim.params.knownOmega=e.target.checked;});
+  ["showEllipse","showSigma","showMeas"].forEach(id=>$(id).addEventListener("change",draw));
+  $("pauseBtn").addEventListener("click",()=>{
+    sim.running=!sim.running;
+    $("pauseBtn").textContent=sim.running?"⏸ 暫停":"▶ 繼續";
+  });
+  $("stepBtn").addEventListener("click",()=>{stepSim();refresh();});
+  $("resetBtn").addEventListener("click",()=>{resetSim(sim.seed+1);refresh();});
+}
+sim.params.q=Math.pow(10,parseFloat($("qRange").value));
+resetSim();bindUI();syncLabels();refresh();
+if(typeof requestAnimationFrame==="function"){
+  let last=0;
+  const loop=ts=>{
+    if(sim.running&&ts-last>50){
+      last=ts;const n=parseInt($("speedRange").value,10)||1;
+      for(let i=0;i<n;i++)stepSim();
+      refresh();
+    }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+window.__app={
+  mulberry32:mulberry32,makeGauss:makeGauss,cholesky:cholesky,wrapAngle:wrapAngle,
+  motionF:motionF,motionJacobian:motionJacobian,processNoiseQ:processNoiseQ,
+  measureH:measureH,measureJacobian:measureJacobian,measNoiseR:measNoiseR,
+  ekfPredict:ekfPredict,ekfUpdate:ekfUpdate,ekfStep:ekfStep,
+  sigmaPoints:sigmaPoints,weightedMean:weightedMean,weightedCov:weightedCov,
+  ukfPredict:ukfPredict,ukfUpdate:ukfUpdate,ukfStep:ukfStep,
+  covarianceEllipse:covarianceEllipse,stepSim:stepSim,resetSim:resetSim,
+  rmse:rmse,measRmse:measRmse,sim:sim,TRAJ:TRAJ,
+  matMul:matMul,transpose:transpose,symmetrize:symmetrize
+};
+</script>
+</body>
+</html>
